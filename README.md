@@ -23,6 +23,8 @@ The full design is in [SPEC.md](SPEC.md). The game facts behind it are in [RESEA
 ## Changes
 
 **Next** (not released yet)
+- Fixed: a crash while loading a save (1.2.1). Enemies dying at the same moment could damage a list inside the mod, and the game crashed when it cleaned that list up on the next load. The mod no longer keeps such lists.
+- The fix for bodies that cannot be looted after dying from an impact (hitting a wall after being sent flying, or a car) is no longer part of the main mod: that is a bug of the game itself, and the part of 1.2.1 that caused the crash. Install either the Nexus mod Impact Kill Looting Fix or this mod's optional file "Lootable impact kills" (the same fix as 1.2.1, rebuilt so it cannot cause the crash).
 - Fixed: a blunt weapon's charge time could grow during play (a bat set to 1 s took 2 s or more, and its tooltip said "2 sec Charge Time"). This was in every version so far. The charge time is now set to your setting instead of being added again, and a weapon that already grew is fixed the next time you draw it or hold a strong attack.
 - Mod Settings has a new, clearer layout: General, then Features (all the on/off switches), then a group each for the leap, the charge, Thunder Breaker, sending flying and the EMP, then per-weapon fine tuning and troubleshooting. Options that only matter while a switch is on are hidden while it is off. "Always charged" is now called "Leap only when fully charged". Saved values carry over.
 - New switch "Send flying": Off turns Thunder Breaker's throws off (the perk card says so too).

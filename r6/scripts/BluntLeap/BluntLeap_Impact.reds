@@ -107,7 +107,7 @@ public abstract class BluntLeapImpact {
     force = system.TestHookThrowForce(force);
     if !exempt && RandRangeF(0.0, 100.0) < chance {
       // One throw per enemy per leap (a second hit on it adds nothing).
-      if system.TakeThrow(target.GetEntityID()) {
+      if system.TakeThrow(target) {
         BluntLeapImpact.Launch(system, player, target, hitEvent, label, force, unalerted ? "sent flying (unalerted)" : "sent flying");
       } else {
         system.Log(label + ": already sent flying by this leap, not pushed again");
@@ -115,7 +115,7 @@ public abstract class BluntLeapImpact {
     } else {
       if settings.stagger {
         if atSpot && !exempt && settings.unalertedStaggerForce > 0.0 {
-          if system.TakeThrow(target.GetEntityID()) {
+          if system.TakeThrow(target) {
             BluntLeapImpact.Launch(system, player, target, hitEvent, label, settings.unalertedStaggerForce, "small push instead of a stagger (at an idle spot" + (unalerted ? ", unalerted)" : ")"));
           } else {
             system.Log(label + ": already sent flying by this leap, not pushed again");
@@ -277,7 +277,7 @@ public abstract class BluntLeapImpact {
     GameInstance.GetDelaySystem(game).DelayEvent(target, CreateRagdollApplyImpulseEvent(hitEvent.hitPosition, push, 1.0), 0.1, false);
     // Its body must stay lootable if it dies before getting up
     // (BluntLeapSystem.ClearThrownBody).
-    system.NoteThrown(target.GetEntityID());
+    system.NoteThrown(target);
     system.TestHookThrown(target);
     system.Log(label + ": " + what + ", force " + FloatToStringPrec(impulse, 0) + ", side " + FloatToStringPrec(side, 1) + ", lift " + FloatToStringPrec(lift, 1));
   }
@@ -318,9 +318,8 @@ protected func OnDied() -> Void {
   wrappedMethod();
   if IsDefined(npc) {
     system = BluntLeapSystem.Get(this.GetGame());
-    if IsDefined(system) {
-      system.CheckDeadState(npc);
-      system.ClearThrownBody(npc, (system.DiedByImpact(npc.GetEntityID()) ? "died from its impact (wall or ground)" : "died") + (late ? (knockedOut ? " after going down (it was knocked out)" : " after going down (it was not knocked out)") : "") + (IsDefined(npc.GetKiller() as PlayerPuppet) ? ", kill credited to V" : ", kill NOT credited to V"), true);
+    if IsDefined(system) && system.IsThrownNpc(npc) {
+      system.ClearThrownBody(npc, (system.DiedByImpact(npc) ? "died from its impact (wall or ground)" : "died") + (late ? (knockedOut ? " after going down (it was knocked out)" : " after going down (it was not knocked out)") : "") + (IsDefined(npc.GetKiller() as PlayerPuppet) ? ", kill credited to V" : ", kill NOT credited to V"), true);
     };
   };
 }
@@ -341,7 +340,7 @@ public func BluntLeapRefreshLoot() -> Bool {
 protected cb func OnStartRagdollDamageEvent(inEvent: ref<StartRagdollDamageEvent>) -> Bool {
   let system: ref<BluntLeapSystem> = BluntLeapSystem.Get(this.GetGame());
   if IsDefined(system) {
-    system.NoteRagdollImpact(this.GetEntityID());
+    system.NoteRagdollImpact(this);
   };
   return wrappedMethod(inEvent);
 }
@@ -367,7 +366,7 @@ private func ProcessRagdollHit(hitEvent: ref<gameHitEvent>) -> Void {
   markedBefore = npc.IsAboutToDie();
   wrappedMethod(hitEvent);
   system = BluntLeapSystem.Get(npc.GetGame());
-  if !IsDefined(system) || !system.Settings().nonLethalThrows || npc.IsDead() || !system.ThrownWithin(npc.GetEntityID(), 10.0) {
+  if !IsDefined(system) || !system.Settings().nonLethalThrows || npc.IsDead() || !system.ThrownWithin(npc, 10.0) {
     return;
   };
   hitEvent.attackData.AddFlag(hitFlag.Nonlethal, n"BluntLeap");

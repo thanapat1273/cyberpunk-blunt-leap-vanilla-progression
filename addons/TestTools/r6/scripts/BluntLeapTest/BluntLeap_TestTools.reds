@@ -67,6 +67,48 @@ public class BluntLeapTestSystem extends ScriptableSystem {
     };
     return this.m_tools.Report();
   }
+
+  // From the CET console (cet_kill_nearby.lua): kills every hostile NPC
+  // within the radius at once, all around V (not only on screen), so many
+  // deaths happen in the same moment. Used to check that NPCs dying
+  // together no longer crash the game on the next load (D79; in 1.2.1 they
+  // could damage a list on the mod's system).
+  public final func KillNearby(radius: Float) -> String {
+    let game: GameInstance = this.GetGameInstance();
+    let player: ref<PlayerPuppet> = GetPlayer(game);
+    let query: TargetSearchQuery = TSQ_EnemyNPC();
+    let parts: array<TS_TargetPartInfo>;
+    let done: array<EntityID>;
+    let component: wref<TargetingComponent>;
+    let npc: ref<NPCPuppet>;
+    let i: Int32 = 0;
+    let text: String;
+    if !IsDefined(player) {
+      return "Battering Ram test tools: load a save first";
+    };
+    query.testedSet = TargetingSet.Complete;
+    query.maxDistance = radius;
+    query.filterObjectByDistance = true;
+    query.includeSecondaryTargets = false;
+    query.ignoreInstigator = true;
+    GameInstance.GetTargetingSystem(game).GetTargetParts(player, query, parts);
+    while i < ArraySize(parts) {
+      component = TS_TargetPartInfo.GetComponent(parts[i]);
+      if IsDefined(component) {
+        npc = component.GetEntity() as NPCPuppet;
+        if IsDefined(npc) && !npc.IsDead() && !ArrayContains(done, npc.GetEntityID()) {
+          ArrayPush(done, npc.GetEntityID());
+          GameInstance.GetStatPoolsSystem(game).RequestSettingStatPoolMinValue(Cast<StatsObjectID>(npc.GetEntityID()), gamedataStatPoolType.Health, player);
+        };
+      };
+      i += 1;
+    };
+    text = "Battering Ram test: killed " + ToString(ArraySize(done)) + " hostile NPC(s) within " + FloatToStringPrec(radius, 0) + " m at once";
+    if IsDefined(this.m_tools) {
+      this.m_tools.Log(text);
+    };
+    return text;
+  }
 }
 
 // Wall-kill test: 0.05 s after the throwing hit, leave the enemy with one
