@@ -114,14 +114,6 @@ public class BluntLeapSettings extends IScriptable {
   @runtimeProperty("ModSettings.description", "On: a thrown enemy flies the way the weapon swings (sideways, down or up). Off: straight away from you.")
   public let swingPush: Bool = true;
 
-  @runtimeProperty("ModSettings.mod", "Battering Ram")
-  @runtimeProperty("ModSettings.category", "Features")
-  @runtimeProperty("ModSettings.category.order", "2")
-  @runtimeProperty("ModSettings.order", "11")
-  @runtimeProperty("ModSettings.displayName", "Non-lethal throws")
-  @runtimeProperty("ModSettings.description", "On: an enemy you send flying that hits a wall or the ground hard is knocked out instead of killed, as blunt weapons knock out. Off: a hard impact can kill, as in the game. Your own hits are not changed.")
-  public let nonLethalThrows: Bool = false;
-
   // ---- Battering Ram: Leap
 
   @runtimeProperty("ModSettings.mod", "Battering Ram")

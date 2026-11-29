@@ -65,17 +65,16 @@ public class BluntLeapBodyCheckCallback extends DelayCallback {
 // system (D79, 2026-11-30). The game runs scripts on several threads at
 // once: NPCs dying or being hit at the same moment run their handlers in
 // parallel. A list two threads change together can be damaged; in 1.2.1 the
-// list of dead-state watchers, added to by every death, was, and the game
+// list of dead-state watchers, added to by every death, was (the watchers
+// are now on each NPC too: BluntLeap_DeadState.reds), and the game
 // crashed when it freed that list on the next load (a player's two crash
 // reports; reproduced 2026-11-30: two deaths inside the same push, the list
 // past its own cap, a crash during a burst of deaths). A field of one NPC or
 // one weapon is only touched by that object's own events.
 
-// This mod threw the NPC, and when (sim time).
+// This mod threw the NPC.
 @addField(NPCPuppet)
 public let m_bluntLeapThrown: Bool;
-@addField(NPCPuppet)
-public let m_bluntLeapThrownAt: Float;
 // Its ragdoll hit something hard after a throw, and when (sim time).
 @addField(NPCPuppet)
 public let m_bluntLeapImpacted: Bool;
@@ -183,8 +182,8 @@ public class BluntLeapSystem extends ScriptableSystem {
   private let m_gorillaHold: Int32;
 
   // (Which NPCs this mod threw, and their ragdoll impacts, are kept on each
-  // NPC: m_bluntLeapThrown and the fields after it, D79. The dead-state
-  // watchers of 1.2.1 are gone from the mod: optional add-on, D80.)
+  // NPC: m_bluntLeapThrown and the fields after it, D79. So is each dead
+  // NPC's state watcher: BluntLeap_DeadState.reds, D81.)
 
   // The test add-on's listener, if it is installed (BluntLeapTestListener).
   private let m_testListener: ref<BluntLeapTestListener>;
@@ -1205,13 +1204,7 @@ public class BluntLeapSystem extends ScriptableSystem {
   // own check is run again 2.5 s after they go down and after they die.
 
   public final func NoteThrown(npc: ref<NPCPuppet>) -> Void {
-    npc.m_bluntLeapThrownAt = this.Now();
     npc.m_bluntLeapThrown = true;
-  }
-
-  // True if this mod threw the NPC in the last 'seconds' seconds.
-  public final func ThrownWithin(npc: wref<NPCPuppet>, seconds: Float) -> Bool {
-    return IsDefined(npc) && npc.m_bluntLeapThrown && this.Now() - npc.m_bluntLeapThrownAt <= seconds;
   }
 
   // A thrown NPC is down (reason, for the log): take every stack of the
@@ -1280,14 +1273,6 @@ public class BluntLeapSystem extends ScriptableSystem {
       };
     };
   }
-
-  // (1.2.1 also set the AI state of every NPC that died to Dead, and watched
-  // it, so bodies killed by an impact could be looted: a game bug, D72 and
-  // D73. Its watchers sat in one list on this system that every death added
-  // to, from parallel threads: the load crash of D79. Removed from the mod
-  // (D80): the Nexus mod Impact Kill Looting Fix fixes that game bug, and the
-  // optional add-on addons/BodyFix brings this mod's own fix back, with each
-  // watcher kept on its NPC.)
 
   public final func IsThrownNpc(npc: wref<NPCPuppet>) -> Bool {
     return IsDefined(npc) && npc.m_bluntLeapThrown;
