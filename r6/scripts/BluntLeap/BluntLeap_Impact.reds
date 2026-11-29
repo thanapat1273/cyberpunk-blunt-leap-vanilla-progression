@@ -317,6 +317,8 @@ protected func OnDied() -> Void {
   };
   wrappedMethod();
   if IsDefined(npc) {
+    // Its body stays lootable if an impact killed it (BluntLeap_DeadState.reds).
+    BluntLeapDeadState.Watch(npc);
     system = BluntLeapSystem.Get(this.GetGame());
     if IsDefined(system) && system.IsThrownNpc(npc) {
       system.ClearThrownBody(npc, (system.DiedByImpact(npc) ? "died from its impact (wall or ground)" : "died") + (late ? (knockedOut ? " after going down (it was knocked out)" : " after going down (it was not knocked out)") : "") + (IsDefined(npc.GetKiller() as PlayerPuppet) ? ", kill credited to V" : ", kill NOT credited to V"), true);
@@ -343,42 +345,6 @@ protected cb func OnStartRagdollDamageEvent(inEvent: ref<StartRagdollDamageEvent
     system.NoteRagdollImpact(this);
   };
   return wrappedMethod(inEvent);
-}
-
-// Non-lethal throws (setting, off by default). The game works out a ragdoll
-// impact's damage here (a wall, the ground). A hard one (11 m/s or more, or
-// a high fall) gets the NPC's full health and marks it to die
-// (MarkForDeath), and an NPC marked to die is killed when its health runs
-// out, even after non-lethal hits. Otherwise the game knocks out an NPC
-// whose damage history has a non-lethal hit (NPCPuppet.OnPotentialDeath).
-// So, with the setting on, for an NPC this mod threw in the last 10 s, the
-// impact is made non-lethal and the mark this impact set is taken off: the
-// game then knocks it out (unconscious) instead of killing it.
-@wrapMethod(DamageSystem)
-private func ProcessRagdollHit(hitEvent: ref<gameHitEvent>) -> Void {
-  let npc: ref<NPCPuppet> = hitEvent.target as NPCPuppet;
-  let system: ref<BluntLeapSystem>;
-  let markedBefore: Bool;
-  if !IsDefined(npc) || !IsDefined(hitEvent as gameRagdollHitEvent) {
-    wrappedMethod(hitEvent);
-    return;
-  };
-  markedBefore = npc.IsAboutToDie();
-  wrappedMethod(hitEvent);
-  system = BluntLeapSystem.Get(npc.GetGame());
-  if !IsDefined(system) || !system.Settings().nonLethalThrows || npc.IsDead() || !system.ThrownWithin(npc, 10.0) {
-    return;
-  };
-  hitEvent.attackData.AddFlag(hitFlag.Nonlethal, n"BluntLeap");
-  if !markedBefore && npc.IsAboutToDie() {
-    npc.BluntLeapCancelDeathMark();
-    system.Log("Thrown NPC #" + BluntLeapSystem.ShortId(npc.GetEntityID()) + ": hard impact made non-lethal (knocked out, not killed)");
-  };
-}
-
-@addMethod(NPCPuppet)
-public func BluntLeapCancelDeathMark() -> Void {
-  this.m_shouldDie = false;
 }
 
 // V is the instigator of the ragdoll this mod starts (see Launch). Read by

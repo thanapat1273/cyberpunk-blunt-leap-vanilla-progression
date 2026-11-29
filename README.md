@@ -22,14 +22,14 @@ The full design is in [SPEC.md](SPEC.md). The game facts behind it are in [RESEA
 
 ## Changes
 
-**Next** (not released yet)
-- Fixed: a crash while loading a save (1.2.1). Enemies dying at the same moment could damage a list inside the mod, and the game crashed when it cleaned that list up on the next load. The mod no longer keeps such lists.
-- The fix for bodies that cannot be looted after dying from an impact (hitting a wall after being sent flying, or a car) is no longer part of the main mod: that is a bug of the game itself, and the part of 1.2.1 that caused the crash. Install either the Nexus mod Impact Kill Looting Fix or this mod's optional file "Lootable impact kills" (the same fix as 1.2.1, rebuilt so it cannot cause the crash).
+**1.2.3** (not released yet)
 - Fixed: a blunt weapon's charge time could grow during play (a bat set to 1 s took 2 s or more, and its tooltip said "2 sec Charge Time"). This was in every version so far. The charge time is now set to your setting instead of being added again, and a weapon that already grew is fixed the next time you draw it or hold a strong attack.
 - Mod Settings has a new, clearer layout: General, then Features (all the on/off switches), then a group each for the leap, the charge, Thunder Breaker, sending flying and the EMP, then per-weapon fine tuning and troubleshooting. Options that only matter while a switch is on are hidden while it is off. "Always charged" is now called "Leap only when fully charged". Saved values carry over.
 - New switch "Send flying": Off turns Thunder Breaker's throws off (the perk card says so too).
-- New option "Non-lethal throws" (Off by default): an enemy you send flying that hits a wall or the ground hard is knocked out instead of killed.
 - The small push that replaces a stagger now goes only to enemies at an idle spot (leaning on a wall, sitting, smoking, chatting, at a terminal), where the game never shows a stagger; it was given to every enemy not in combat yet. Unalerted enemies that are only standing or walking get the stagger again. The setting is now called "Small push instead of stagger, at an idle spot" and keeps its value.
+
+**1.2.2** (not released yet)
+- Fixed: a crash while loading a save (1.2.1). Enemies dying at the same moment could damage a list inside the mod, and the game crashed when it cleaned that list up on the next load. The mod no longer keeps such lists: what it remembers about an enemy is kept on that enemy. Bodies of enemies killed by hitting a wall stay lootable, as in 1.2.1.
 
 **1.2.1** (2026-11-24)
 - Fixed: enemies sent flying who died before getting up left bodies whose loot could not be picked up (no loot prompt). This includes enemies knocked out by the same hit that sends them flying, and enemies killed by hitting a wall or the ground after being thrown. The game can leave a body killed by an impact (also a car) with no loot and no pick-up, because it sets the body's AI state back from Dead to Relaxed a moment after the death; the mod watches each dead NPC's AI state and keeps it Dead, for every NPC.
