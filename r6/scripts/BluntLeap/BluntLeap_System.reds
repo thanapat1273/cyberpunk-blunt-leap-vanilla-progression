@@ -61,33 +61,48 @@ public class BluntLeapBodyCheckCallback extends DelayCallback {
   }
 }
 
-// A moment after an NPC died (after, in seconds): is its AI state Dead?
-// (BluntLeapSystem.EnsureDeadState)
-public class BluntLeapDeadStateCallback extends DelayCallback {
-  public let system: wref<BluntLeapSystem>;
-  public let npc: wref<NPCPuppet>;
-  public let after: Float;
+// Records kept on each NPC and each weapon object, never in a list on the
+// system (D79, 2026-11-30). The game runs scripts on several threads at
+// once: NPCs dying or being hit at the same moment run their handlers in
+// parallel. A list two threads change together can be damaged; in 1.2.1 the
+// list of dead-state watchers, added to by every death, was, and the game
+// crashed when it freed that list on the next load (a player's two crash
+// reports; reproduced 2026-11-30: two deaths inside the same push, the list
+// past its own cap, a crash during a burst of deaths). A field of one NPC or
+// one weapon is only touched by that object's own events.
 
-  public func Call() -> Void {
-    if IsDefined(this.system) {
-      this.system.EnsureDeadState(this.npc, this.after);
-    };
-  }
-}
+// This mod threw the NPC, and when (sim time).
+@addField(NPCPuppet)
+public let m_bluntLeapThrown: Bool;
+@addField(NPCPuppet)
+public let m_bluntLeapThrownAt: Float;
+// Its ragdoll hit something hard after a throw, and when (sim time).
+@addField(NPCPuppet)
+public let m_bluntLeapImpacted: Bool;
+@addField(NPCPuppet)
+public let m_bluntLeapImpactAt: Float;
+// The stronger leap (its number plus one) that last threw it: one throw per
+// enemy per leap.
+@addField(NPCPuppet)
+public let m_bluntLeapThrowLeap: Int32;
 
-// Watches a dead NPC's AI high-level state (BluntLeapSystem.WatchDeadState).
-public class BluntLeapDeadStateWatcher extends IScriptable {
-  public let system: wref<BluntLeapSystem>;
-  public let npc: wref<NPCPuppet>;
-  public let board: wref<IBlackboard>;
-  public let handle: ref<CallbackHandle>;
-
-  protected cb func OnHighLevelChanged(value: Int32) -> Bool {
-    if IsDefined(this.system) {
-      this.system.OnDeadStateChanged(this, value);
-    };
-  }
-}
+// Our charge on this weapon object: whether we set it up, the charge time and
+// bonus we set, the modifiers we added (to take off again), the listener on
+// its pool, and the fill rate the pool has now.
+@addField(WeaponObject)
+public let m_bluntLeapCharged: Bool;
+@addField(WeaponObject)
+public let m_bluntLeapChargeTime: Float;
+@addField(WeaponObject)
+public let m_bluntLeapChargeBonus: Float;
+@addField(WeaponObject)
+public let m_bluntLeapMaxMod: ref<gameStatModifierData>;
+@addField(WeaponObject)
+public let m_bluntLeapBonusMod: ref<gameStatModifierData>;
+@addField(WeaponObject)
+public let m_bluntLeapChargeListener: ref<BluntLeapChargeListener>;
+@addField(WeaponObject)
+public let m_bluntLeapChargeRate: Float;
 
 // Hooks for the optional test add-on (addons/TestTools in the repository,
 // not part of the release). The add-on registers a subclass of this with
@@ -147,17 +162,8 @@ public class BluntLeapSystem extends ScriptableSystem {
   private let m_hasLeap: Bool;
   private let m_hasStronger: Bool;
 
-  // Every weapon we gave a charge pool, with what we added to it (same index
-  // in each array).
-  private let m_chargeIds: array<EntityID>;
-  private let m_chargeTimes: array<Float>;
-  private let m_chargeBonuses: array<Float>;
-  private let m_chargeTimeMods: array<ref<gameStatModifierData>>;
-  private let m_chargeMaxMods: array<ref<gameStatModifierData>>;
-  private let m_chargeBonusMods: array<ref<gameStatModifierData>>;
-  private let m_chargeListeners: array<ref<BluntLeapChargeListener>>;
-  // The fill rate (charge points per second) the weapon's pool has now.
-  private let m_chargeRates: array<Float>;
+  // (What we added to each weapon is kept on the weapon object itself: the
+  // m_bluntLeapCharge... fields, D79.)
   // For the log: the slow-down last written for the current hold (-1 = none
   // yet; set when a hold starts).
   private let m_loggedDilation: Float;
@@ -176,19 +182,9 @@ public class BluntLeapSystem extends ScriptableSystem {
   private let m_gorillaFull: Bool;
   private let m_gorillaHold: Int32;
 
-  // NPCs this mod sent flying (newest last, at most 64), so their bodies can
-  // be made lootable again when they die (ClearThrownBody).
-  private let m_thrownIds: array<EntityID>;
-  // When each was last thrown (sim time), same index.
-  private let m_thrownTimes: array<Float>;
-  // Thrown NPCs whose ragdoll hit something hard (a wall, the ground) and
-  // when (sim time), newest last, at most 16: a death right after one is a
-  // death from that impact (for the log).
-  private let m_impactIds: array<EntityID>;
-  private let m_impactTimes: array<Float>;
-
-  // Watchers of dead NPCs' AI state (newest last, at most 64).
-  private let m_deadWatchers: array<ref<BluntLeapDeadStateWatcher>>;
+  // (Which NPCs this mod threw, and their ragdoll impacts, are kept on each
+  // NPC: m_bluntLeapThrown and the fields after it, D79. The dead-state
+  // watchers of 1.2.1 are gone from the mod: optional add-on, D80.)
 
   // The test add-on's listener, if it is installed (BluntLeapTestListener).
   private let m_testListener: ref<BluntLeapTestListener>;
@@ -222,8 +218,9 @@ public class BluntLeapSystem extends ScriptableSystem {
   // the effector has seen.
   private let m_strongStart: Float;
   private let m_strongHits: Int32;
-  // The enemies this stronger leap has already sent flying: each goes once.
-  private let m_strongThrown: array<EntityID>;
+  // Counts stronger leaps; an enemy keeps the number of the leap that threw
+  // it (m_bluntLeapThrowLeap), so each goes once per leap.
+  private let m_strongLeapNumber: Int32;
 
   // What the perk texts were last set to, so the records are only touched
   // when a setting really changed (the perk screen may be open on a refresh).
@@ -250,18 +247,12 @@ public class BluntLeapSystem extends ScriptableSystem {
   private final func OnPlayerAttach(request: ref<PlayerAttachRequest>) -> Void {
     let callback: ref<BluntLeapValidateCallback> = new BluntLeapValidateCallback();
     callback.system = this;
-    this.ForgetCharges();
     this.m_reachMod = null;
     this.StopGorillaCharge();
-    ArrayClear(this.m_thrownIds);
-    ArrayClear(this.m_thrownTimes);
     // m_settlePending is left as it is: the crosshair may have appeared and
     // requested a pool before this runs, and every new request sets it.
     this.m_holding = false;
     this.m_holdNumber = 0;
-    ArrayClear(this.m_deadWatchers);
-    ArrayClear(this.m_impactIds);
-    ArrayClear(this.m_impactTimes);
     this.m_barOutsideLogged = 0;
     this.Refresh();
     GameInstance.GetDelaySystem(this.GetGameInstance()).DelayCallback(callback, 1.5, false);
@@ -515,7 +506,7 @@ public class BluntLeapSystem extends ScriptableSystem {
     this.m_hitStopDone = false;
     this.m_strongStart = this.Now();
     this.m_strongHits = 0;
-    ArrayClear(this.m_strongThrown);
+    this.m_strongLeapNumber += 1;
     this.Log("Stronger leap started");
   }
 
@@ -529,11 +520,12 @@ public class BluntLeapSystem extends ScriptableSystem {
   // One throw per enemy per stronger leap. A swing that hits one enemy twice
   // pushed it twice (the 20 to 50 m flights); several enemies hit by one
   // swing still all fly. True the first time it is asked for an enemy.
-  public final func TakeThrow(id: EntityID) -> Bool {
-    if ArrayContains(this.m_strongThrown, id) {
+  public final func TakeThrow(npc: ref<NPCPuppet>) -> Bool {
+    let mark: Int32 = this.m_strongLeapNumber + 1;
+    if !IsDefined(npc) || npc.m_bluntLeapThrowLeap == mark {
       return false;
     };
-    ArrayPush(this.m_strongThrown, id);
+    npc.m_bluntLeapThrowLeap = mark;
     return true;
   }
 
@@ -579,8 +571,8 @@ public class BluntLeapSystem extends ScriptableSystem {
   // and drawn again, so several weapons can carry our pool at once.
   //   - ours: a blunt weapon whose game record has no charge pool;
   //   - theirs: stun batons and Gorilla Arms, which have their own.
-  // The modifiers we add are remembered per weapon, so they can be changed
-  // or taken off again.
+  // The modifiers we add are remembered on the weapon object itself (D79),
+  // so they can be changed or taken off again.
 
   // Blunt weapons charge only when the charge means something: in "Always
   // charged" mode, or once the stronger leap is available.
@@ -658,29 +650,6 @@ public class BluntLeapSystem extends ScriptableSystem {
     return settings.chargeOneHanded;
   }
 
-  private final func ChargeIndex(id: EntityID) -> Int32 {
-    let i: Int32 = 0;
-    while i < ArraySize(this.m_chargeIds) {
-      if this.m_chargeIds[i] == id {
-        return i;
-      };
-      i += 1;
-    };
-    return -1;
-  }
-
-  // Forget every weapon (a save was loaded: all weapons are new).
-  private final func ForgetCharges() -> Void {
-    ArrayClear(this.m_chargeIds);
-    ArrayClear(this.m_chargeTimes);
-    ArrayClear(this.m_chargeBonuses);
-    ArrayClear(this.m_chargeTimeMods);
-    ArrayClear(this.m_chargeMaxMods);
-    ArrayClear(this.m_chargeBonusMods);
-    ArrayClear(this.m_chargeListeners);
-    ArrayClear(this.m_chargeRates);
-  }
-
   // Gives the blunt weapon in hand our charge pool and charge time when the
   // charge is wanted, and takes them off when it is not. Returns true when
   // the weapon has our charge afterwards. Called when the weapon's crosshair
@@ -692,11 +661,10 @@ public class BluntLeapSystem extends ScriptableSystem {
     let stats: ref<StatsSystem>;
     let pools: ref<StatPoolsSystem>;
     let settings: ref<BluntLeapSettings> = this.Settings();
-    let index: Int32;
+    let known: Bool;
     let hasPool: Bool;
     let time: Float;
     let bonus: Float;
-    let timeMod: ref<gameStatModifierData>;
     let maxMod: ref<gameStatModifierData>;
     let bonusMod: ref<gameStatModifierData>;
     let listener: ref<BluntLeapChargeListener>;
@@ -710,30 +678,29 @@ public class BluntLeapSystem extends ScriptableSystem {
     statsId = Cast<StatsObjectID>(id);
     stats = GameInstance.GetStatsSystem(game);
     pools = GameInstance.GetStatPoolsSystem(game);
-    index = this.ChargeIndex(id);
+    known = weapon.m_bluntLeapCharged;
     hasPool = pools.IsStatPoolAdded(statsId, gamedataStatPoolType.WeaponCharge);
 
     if !this.ChargeWanted() {
-      if hasPool || index >= 0 {
+      if hasPool || known {
         this.ReleaseCharge(weapon);
       };
       return false;
     };
 
-    // Remembered, but the entity lost our pool: it is a new weapon object.
-    // Its stats are left alone (they may still hold what we set, see
-    // SetChargeTime); only our record of it is dropped.
-    if index >= 0 && !hasPool {
-      this.ForgetCharge(statsId, index);
-      index = -1;
+    // Set up, but the entity lost our pool. Its stats are left alone (they
+    // may still hold what we set, see SetChargeTime); only our record of it
+    // is dropped. (A new weapon object starts with no record at all.)
+    if known && !hasPool {
+      this.ForgetCharge(weapon);
+      known = false;
     };
 
     time = this.ChargeTimeFor(weapon);
     bonus = settings.chargeBonus;
 
-    if index < 0 {
+    if !known {
       this.SetChargeTime(stats, statsId, time);
-      timeMod = null;
       maxMod = null;
       if stats.GetStatValue(statsId, gamedataStatType.Charge) <= 0.0 {
         // The pool's size comes from this stat; charged weapons have 100.
@@ -765,14 +732,13 @@ public class BluntLeapSystem extends ScriptableSystem {
       listener.system = this;
       listener.weapon = weapon;
       pools.RequestRegisteringListener(statsId, gamedataStatPoolType.WeaponCharge, listener);
-      ArrayPush(this.m_chargeIds, id);
-      ArrayPush(this.m_chargeTimes, time);
-      ArrayPush(this.m_chargeBonuses, bonus);
-      ArrayPush(this.m_chargeTimeMods, timeMod);
-      ArrayPush(this.m_chargeMaxMods, maxMod);
-      ArrayPush(this.m_chargeBonusMods, bonusMod);
-      ArrayPush(this.m_chargeListeners, listener);
-      ArrayPush(this.m_chargeRates, 0.0);
+      weapon.m_bluntLeapChargeTime = time;
+      weapon.m_bluntLeapChargeBonus = bonus;
+      weapon.m_bluntLeapMaxMod = maxMod;
+      weapon.m_bluntLeapBonusMod = bonusMod;
+      weapon.m_bluntLeapChargeListener = listener;
+      weapon.m_bluntLeapChargeRate = 0.0;
+      weapon.m_bluntLeapCharged = true;
       this.Log("Charge added to the weapon in hand, time " + FloatToStringPrec(time, 2) + " s");
       return true;
     };
@@ -780,16 +746,16 @@ public class BluntLeapSystem extends ScriptableSystem {
     // Known weapon: its charge time is checked every time (draw, hold start),
     // and follows a changed setting.
     this.SetChargeTime(stats, statsId, time);
-    this.m_chargeTimes[index] = time;
-    if AbsF(bonus - this.m_chargeBonuses[index]) > 0.01 {
-      if IsDefined(this.m_chargeBonusMods[index]) {
-        stats.RemoveModifier(statsId, this.m_chargeBonusMods[index]);
+    weapon.m_bluntLeapChargeTime = time;
+    if AbsF(bonus - weapon.m_bluntLeapChargeBonus) > 0.01 {
+      if IsDefined(weapon.m_bluntLeapBonusMod) {
+        stats.RemoveModifier(statsId, weapon.m_bluntLeapBonusMod);
       };
-      this.m_chargeBonusMods[index] = this.BonusModifier(bonus);
-      if IsDefined(this.m_chargeBonusMods[index]) {
-        stats.AddModifier(statsId, this.m_chargeBonusMods[index]);
+      weapon.m_bluntLeapBonusMod = this.BonusModifier(bonus);
+      if IsDefined(weapon.m_bluntLeapBonusMod) {
+        stats.AddModifier(statsId, weapon.m_bluntLeapBonusMod);
       };
-      this.m_chargeBonuses[index] = bonus;
+      weapon.m_bluntLeapChargeBonus = bonus;
     };
     return true;
   }
@@ -808,25 +774,17 @@ public class BluntLeapSystem extends ScriptableSystem {
     let statsId: StatsObjectID = Cast<StatsObjectID>(weapon.GetEntityID());
     let stats: ref<StatsSystem> = GameInstance.GetStatsSystem(weapon.GetGame());
     let pools: ref<StatPoolsSystem> = GameInstance.GetStatPoolsSystem(weapon.GetGame());
-    let index: Int32 = this.ChargeIndex(weapon.GetEntityID());
-    if index >= 0 {
-      if IsDefined(this.m_chargeListeners[index]) {
-        pools.RequestUnregisteringListener(statsId, gamedataStatPoolType.WeaponCharge, this.m_chargeListeners[index]);
+    if weapon.m_bluntLeapCharged {
+      if IsDefined(weapon.m_bluntLeapChargeListener) {
+        pools.RequestUnregisteringListener(statsId, gamedataStatPoolType.WeaponCharge, weapon.m_bluntLeapChargeListener);
       };
-      if IsDefined(this.m_chargeMaxMods[index]) {
-        stats.RemoveModifier(statsId, this.m_chargeMaxMods[index]);
+      if IsDefined(weapon.m_bluntLeapMaxMod) {
+        stats.RemoveModifier(statsId, weapon.m_bluntLeapMaxMod);
       };
-      if IsDefined(this.m_chargeBonusMods[index]) {
-        stats.RemoveModifier(statsId, this.m_chargeBonusMods[index]);
+      if IsDefined(weapon.m_bluntLeapBonusMod) {
+        stats.RemoveModifier(statsId, weapon.m_bluntLeapBonusMod);
       };
-      ArrayErase(this.m_chargeIds, index);
-      ArrayErase(this.m_chargeTimes, index);
-      ArrayErase(this.m_chargeBonuses, index);
-      ArrayErase(this.m_chargeTimeMods, index);
-      ArrayErase(this.m_chargeMaxMods, index);
-      ArrayErase(this.m_chargeBonusMods, index);
-      ArrayErase(this.m_chargeListeners, index);
-      ArrayErase(this.m_chargeRates, index);
+      BluntLeapSystem.ClearChargeRecord(weapon);
     };
     // No charge time left (these weapons have none of their own).
     this.SetChargeTime(stats, statsId, 0.0);
@@ -835,20 +793,23 @@ public class BluntLeapSystem extends ScriptableSystem {
     };
   }
 
-  // Drops our record of a weapon (index) without touching its stats: used
-  // when the weapon in hand is a new object of a weapon we knew.
-  private final func ForgetCharge(statsId: StatsObjectID, index: Int32) -> Void {
-    if IsDefined(this.m_chargeListeners[index]) {
-      GameInstance.GetStatPoolsSystem(this.GetGameInstance()).RequestUnregisteringListener(statsId, gamedataStatPoolType.WeaponCharge, this.m_chargeListeners[index]);
+  // Drops our record of a weapon without touching its stats: used when the
+  // weapon in hand lost the pool we added.
+  private final func ForgetCharge(weapon: wref<WeaponObject>) -> Void {
+    if IsDefined(weapon.m_bluntLeapChargeListener) {
+      GameInstance.GetStatPoolsSystem(this.GetGameInstance()).RequestUnregisteringListener(Cast<StatsObjectID>(weapon.GetEntityID()), gamedataStatPoolType.WeaponCharge, weapon.m_bluntLeapChargeListener);
     };
-    ArrayErase(this.m_chargeIds, index);
-    ArrayErase(this.m_chargeTimes, index);
-    ArrayErase(this.m_chargeBonuses, index);
-    ArrayErase(this.m_chargeTimeMods, index);
-    ArrayErase(this.m_chargeMaxMods, index);
-    ArrayErase(this.m_chargeBonusMods, index);
-    ArrayErase(this.m_chargeListeners, index);
-    ArrayErase(this.m_chargeRates, index);
+    BluntLeapSystem.ClearChargeRecord(weapon);
+  }
+
+  private final static func ClearChargeRecord(weapon: wref<WeaponObject>) -> Void {
+    weapon.m_bluntLeapCharged = false;
+    weapon.m_bluntLeapChargeTime = 0.0;
+    weapon.m_bluntLeapChargeBonus = 0.0;
+    weapon.m_bluntLeapMaxMod = null;
+    weapon.m_bluntLeapBonusMod = null;
+    weapon.m_bluntLeapChargeListener = null;
+    weapon.m_bluntLeapChargeRate = 0.0;
   }
 
   // Sets the weapon's charge time (its ChargeTime stat) to 'time' by adding
@@ -892,7 +853,6 @@ public class BluntLeapSystem extends ScriptableSystem {
   // A hold has just started: the game set the pool's fill rate to the base
   // rate (StartPool).
   public final func NoteChargeStarted(weapon: wref<WeaponObject>) -> Void {
-    let index: Int32;
     let pools: ref<StatPoolsSystem>;
     let statsId: StatsObjectID;
     let regen: StatPoolModifier;
@@ -905,9 +865,8 @@ public class BluntLeapSystem extends ScriptableSystem {
     if !IsDefined(weapon) {
       return;
     };
-    index = this.ChargeIndex(weapon.GetEntityID());
-    if index >= 0 {
-      this.m_chargeRates[index] = BluntLeapSystem.BaseChargeRate(weapon);
+    if weapon.m_bluntLeapCharged {
+      weapon.m_bluntLeapChargeRate = BluntLeapSystem.BaseChargeRate(weapon);
     };
     this.m_loggedDilation = -1.0;
     this.m_loggedBlocked = false;
@@ -998,7 +957,7 @@ public class BluntLeapSystem extends ScriptableSystem {
       return;
     };
     if !this.OwnsChargeOf(weapon) {
-      if tries < 45 && this.ChargeIndex(weapon.GetEntityID()) >= 0 {
+      if tries < 45 && weapon.m_bluntLeapCharged {
         retry = new BluntLeapSettleChargeCallback();
         retry.system = this;
         retry.weapon = weapon;
@@ -1072,7 +1031,6 @@ public class BluntLeapSystem extends ScriptableSystem {
   public final func UpdateChargeRate(weapon: wref<WeaponObject>, time: ref<TimeSystem>, source: String) -> Void {
     let mode: BluntLeapSandevistanCharge = this.Settings().sandevistanCharge;
     let modeName: String = "Vanilla";
-    let index: Int32;
     let base: Float;
     let rate: Float;
     let dilation: Float;
@@ -1083,8 +1041,7 @@ public class BluntLeapSystem extends ScriptableSystem {
     if !IsDefined(weapon) || !IsDefined(time) {
       return;
     };
-    index = this.ChargeIndex(weapon.GetEntityID());
-    if index < 0 {
+    if !weapon.m_bluntLeapCharged {
       return;
     };
     base = BluntLeapSystem.BaseChargeRate(weapon);
@@ -1114,7 +1071,7 @@ public class BluntLeapSystem extends ScriptableSystem {
       this.m_loggedDilation = dilation;
       this.Log("Charge (" + source + "): setting " + modeName + "; " + report + "; slow-down used " + FloatToStringPrec(dilation, 3) + "; rate base " + FloatToStringPrec(base, 1) + ", pool now " + FloatToStringPrec(regen.valuePerSec, 1) + (regen.enabled ? "" : " (not filling)") + ", wanted " + FloatToStringPrec(rate, 1));
     };
-    if AbsF(rate - this.m_chargeRates[index]) < 0.01 {
+    if AbsF(rate - weapon.m_bluntLeapChargeRate) < 0.01 {
       return;
     };
     if !this.OwnsChargeOf(weapon) {
@@ -1132,7 +1089,7 @@ public class BluntLeapSystem extends ScriptableSystem {
     };
     regen.valuePerSec = rate;
     pools.RequestSettingModifier(statsId, gamedataStatPoolType.WeaponCharge, gameStatPoolModificationTypes.Regeneration, regen);
-    this.m_chargeRates[index] = rate;
+    weapon.m_bluntLeapChargeRate = rate;
     this.Log("Charge (" + source + "): rate set to " + FloatToStringPrec(rate, 1) + " per s");
   }
 
@@ -1247,35 +1204,25 @@ public class BluntLeapSystem extends ScriptableSystem {
   // status effects, and no prompt. So for NPCs this mod threw, the game's
   // own check is run again 2.5 s after they go down and after they die.
 
-  public final func NoteThrown(id: EntityID) -> Void {
-    let i: Int32 = ArrayFindFirst(this.m_thrownIds, id);
-    if i >= 0 {
-      this.m_thrownTimes[i] = this.Now();
-      return;
-    };
-    if ArraySize(this.m_thrownIds) >= 64 {
-      ArrayErase(this.m_thrownIds, 0);
-      ArrayErase(this.m_thrownTimes, 0);
-    };
-    ArrayPush(this.m_thrownIds, id);
-    ArrayPush(this.m_thrownTimes, this.Now());
+  public final func NoteThrown(npc: ref<NPCPuppet>) -> Void {
+    npc.m_bluntLeapThrownAt = this.Now();
+    npc.m_bluntLeapThrown = true;
   }
 
   // True if this mod threw the NPC in the last 'seconds' seconds.
-  public final func ThrownWithin(id: EntityID, seconds: Float) -> Bool {
-    let i: Int32 = ArrayFindFirst(this.m_thrownIds, id);
-    return i >= 0 && this.Now() - this.m_thrownTimes[i] <= seconds;
+  public final func ThrownWithin(npc: wref<NPCPuppet>, seconds: Float) -> Bool {
+    return IsDefined(npc) && npc.m_bluntLeapThrown && this.Now() - npc.m_bluntLeapThrownAt <= seconds;
   }
 
   // A thrown NPC is down (reason, for the log): take every stack of the
   // effect off (it can stack to 200; the removal takes effect a moment
-  // later), and look again in a second. The NPC stays in the list, so a
-  // ragdoll starting later is handled too.
+  // later), and look again in a second. The NPC stays marked as thrown, so
+  // a ragdoll starting later is handled too.
   public final func ClearThrownBody(npc: ref<NPCPuppet>, reason: String, opt died: Bool) -> Void {
     let effect: TweakDBID = t"BaseStatusEffect.NonInteractable";
     let had: Bool;
     let check: ref<BluntLeapBodyCheckCallback>;
-    if !IsDefined(npc) || !ArrayContains(this.m_thrownIds, npc.GetEntityID()) {
+    if !IsDefined(npc) || !npc.m_bluntLeapThrown {
       return;
     };
     had = StatusEffectSystem.ObjectHasStatusEffect(npc, effect);
@@ -1334,133 +1281,30 @@ public class BluntLeapSystem extends ScriptableSystem {
     };
   }
 
-  // Any NPC died (ScriptedPuppet.OnDied): its AI state is checked a second
-  // later (EnsureDeadState), and watched from then on: whenever the game
-  // changes it to anything but Dead or Unconscious, it is set back to Dead.
-  // Seen in game 2026-11-24: one second after the death the state was Dead
-  // or Unconscious, and later the stuck bodies had "Relaxed" (CET check of
-  // four of them), so the game changes it back afterwards.
-  public final func CheckDeadState(npc: ref<NPCPuppet>) -> Void {
-    this.ScheduleDeadState(npc, 1.0);
-    this.WatchDeadState(npc);
-  }
+  // (1.2.1 also set the AI state of every NPC that died to Dead, and watched
+  // it, so bodies killed by an impact could be looted: a game bug, D72 and
+  // D73. Its watchers sat in one list on this system that every death added
+  // to, from parallel threads: the load crash of D79. Removed from the mod
+  // (D80): the Nexus mod Impact Kill Looting Fix fixes that game bug, and the
+  // optional add-on addons/BodyFix brings this mod's own fix back, with each
+  // watcher kept on its NPC.)
 
-  private final func WatchDeadState(npc: ref<NPCPuppet>) -> Void {
-    let board: ref<IBlackboard> = npc.GetPuppetStateBlackboard();
-    let watcher: ref<BluntLeapDeadStateWatcher>;
-    let oldest: ref<BluntLeapDeadStateWatcher>;
-    if !IsDefined(board) {
-      return;
-    };
-    if ArraySize(this.m_deadWatchers) >= 64 {
-      oldest = this.m_deadWatchers[0];
-      if IsDefined(oldest.board) && IsDefined(oldest.handle) {
-        oldest.board.UnregisterListenerInt(GetAllBlackboardDefs().PuppetState.HighLevel, oldest.handle);
-      };
-      ArrayErase(this.m_deadWatchers, 0);
-    };
-    watcher = new BluntLeapDeadStateWatcher();
-    watcher.system = this;
-    watcher.npc = npc;
-    watcher.board = board;
-    watcher.handle = board.RegisterListenerInt(GetAllBlackboardDefs().PuppetState.HighLevel, watcher, n"OnHighLevelChanged");
-    ArrayPush(this.m_deadWatchers, watcher);
-  }
-
-  // A watched dead NPC's AI state changed. Set back to Dead a moment later
-  // (not from inside the blackboard's own callback).
-  public final func OnDeadStateChanged(watcher: ref<BluntLeapDeadStateWatcher>, value: Int32) -> Void {
-    if value == EnumInt(gamedataNPCHighLevelState.Dead) || value == EnumInt(gamedataNPCHighLevelState.Unconscious) {
-      return;
-    };
-    if !IsDefined(watcher.npc) {
-      return;
-    };
-    this.ScheduleDeadState(watcher.npc, 0.05);
-  }
-
-  private final func ScheduleDeadState(npc: wref<NPCPuppet>, after: Float) -> Void {
-    let callback: ref<BluntLeapDeadStateCallback> = new BluntLeapDeadStateCallback();
-    callback.system = this;
-    callback.npc = npc;
-    callback.after = after;
-    GameInstance.GetDelaySystem(npc.GetGame()).DelayCallback(callback, after, false);
-  }
-
-  // The body interactions of an NPC (loot, pick up / carry; also the
-  // takedown layers) have a condition, NPCIncapacitatedPrereq, in two of the
-  // game's interaction files (its only uses: no other file of the base game
-  // or Phantom Liberty, no TweakDB entry and no script names it; scanned
-  // 2026-11-24). It holds if the NPC's AI high-level state (the PuppetState
-  // blackboard) is Unconscious or Dead, or the NPC is Defeated or hacked by
-  // a nanowire. An NPC killed by a ragdoll impact (a wall or a fall after a
-  // throw, a car: a known game bug) can be left without its AI state
-  // being Dead, and its body then offers no interaction at all, no loot
-  // and no pick-up, although it is dead with loot inside (seen on every
-  // such body in the wall-kill test, 2026-11-24). So after any NPC dies (a
-  // second later, and whenever the game changes the state afterwards), if
-  // its state is neither Dead nor Unconscious, it is set to Dead on that
-  // blackboard, where the condition reads it. Ordinary deaths stay Dead and
-  // are not touched. For all NPCs, as the game bug is not limited to the
-  // ones this mod throws. For thrown NPCs the 1 s check logs the state.
-  //
-  // (The Nexus mod "Impact Kill Looting Fix" fixes the same bug by changing
-  // that condition to PuppetIncapacitatedPrereq in the two files. Wrapping
-  // NPCIncapacitatedPrereq.IsFulfilled was tried first: it overrides a
-  // native function and keeps its native name, so redscript cannot wrap or
-  // replace it.)
-  public final func EnsureDeadState(npc: wref<NPCPuppet>, after: Float) -> Void {
-    let state: gamedataNPCHighLevelState;
-    let board: ref<IBlackboard>;
-    let name: String;
-    let thrown: Bool;
-    if !IsDefined(npc) || !npc.IsDead() {
-      return;
-    };
-    state = npc.GetHighLevelStateFromBlackboard();
-    name = EnumValueToString("gamedataNPCHighLevelState", Cast<Int64>(EnumInt(state)));
-    thrown = this.IsThrownNpc(npc.GetEntityID());
-    if Equals(state, gamedataNPCHighLevelState.Dead) || Equals(state, gamedataNPCHighLevelState.Unconscious) {
-      if thrown && after >= 1.0 {
-        this.Log("Thrown NPC #" + BluntLeapSystem.ShortId(npc.GetEntityID()) + " " + FloatToStringPrec(after, 0) + " s after its death: AI state " + name);
-      };
-      return;
-    };
-    board = npc.GetPuppetStateBlackboard();
-    if !IsDefined(board) {
-      return;
-    };
-    board.SetInt(GetAllBlackboardDefs().PuppetState.HighLevel, EnumInt(gamedataNPCHighLevelState.Dead));
-    this.Log("NPC #" + BluntLeapSystem.ShortId(npc.GetEntityID()) + (thrown ? " (thrown)" : "") + (after >= 1.0 ? " " + FloatToStringPrec(after, 0) + " s after its death" : " (dead, the game changed its state)") + ": AI state " + name + ", set to Dead, so its body can be looted and picked up");
-  }
-
-  public final func IsThrownNpc(id: EntityID) -> Bool {
-    return ArrayContains(this.m_thrownIds, id);
+  public final func IsThrownNpc(npc: wref<NPCPuppet>) -> Bool {
+    return IsDefined(npc) && npc.m_bluntLeapThrown;
   }
 
   // A thrown NPC's ragdoll hit something hard (NPCPuppet.OnStartRagdollDamageEvent).
-  public final func NoteRagdollImpact(id: EntityID) -> Void {
-    let i: Int32;
-    if !ArrayContains(this.m_thrownIds, id) {
+  public final func NoteRagdollImpact(npc: ref<NPCPuppet>) -> Void {
+    if !IsDefined(npc) || !npc.m_bluntLeapThrown {
       return;
     };
-    i = ArrayFindFirst(this.m_impactIds, id);
-    if i >= 0 {
-      this.m_impactTimes[i] = this.Now();
-      return;
-    };
-    if ArraySize(this.m_impactIds) >= 16 {
-      ArrayErase(this.m_impactIds, 0);
-      ArrayErase(this.m_impactTimes, 0);
-    };
-    ArrayPush(this.m_impactIds, id);
-    ArrayPush(this.m_impactTimes, this.Now());
+    npc.m_bluntLeapImpactAt = this.Now();
+    npc.m_bluntLeapImpacted = true;
   }
 
   // True if the NPC's ragdoll hit something hard in the last second.
-  public final func DiedByImpact(id: EntityID) -> Bool {
-    let i: Int32 = ArrayFindFirst(this.m_impactIds, id);
-    return i >= 0 && this.Now() - this.m_impactTimes[i] <= 1.0;
+  public final func DiedByImpact(npc: wref<NPCPuppet>) -> Bool {
+    return IsDefined(npc) && npc.m_bluntLeapImpacted && this.Now() - npc.m_bluntLeapImpactAt <= 1.0;
   }
 
   // ------------------------------------------- hooks for the test add-on

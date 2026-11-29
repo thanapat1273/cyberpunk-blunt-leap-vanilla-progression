@@ -13,6 +13,8 @@ Needs Battering Ram 1.2.1 or later.
 
 The CET lines in the main repository's `tools/` folder (`cet_body_check.lua`, `cet_set_dead.lua`) work with or without this add-on.
 
+- **Kill every hostile NPC around V at once**, from the CET console (`cet/cet_kill_nearby.lua`): many deaths in the same moment, to check that a save then loads without a crash (the 1.2.1 load crash, D79).
+
 ## Install
 
 With the game closed, copy the folder `r6/scripts/BluntLeapTest` into the game's `r6/scripts` folder. Or unzip `BatteringRam-TestTools.zip` into the game folder (it also contains this README and the `cet` lines, which do nothing in the game folder).

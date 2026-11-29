@@ -90,6 +90,11 @@ With Stronger Leap owned, or "Always charged" on, draw the weapon again first.
 | 5.13 | Send flying off, fully charged leaps | No throws; staggers (or the small push at an idle spot). Thunder Breaker's perk card no longer mentions sending flying |
 | 5.14 | Non-lethal throws on, throw enemies hard at walls (the test add-on's wall-kill mode helps) | They are knocked out, not killed (log: "hard impact made non-lethal"); bodies can be looted and picked up |
 | 5.15 | Bat or other two-handed club (1.0 s): draw it, hold a strong attack, then put it away and draw it again many times, open the inventory, change equipment, get in and out of a car | The charge is full at about 1 s every time; its tooltip says "1 sec Charge Time", never 2; log "rate base 100". A weapon that was already at 2 s before this fix logs "Charge time was 2.00 s, set to 1.00 s" on its next draw or hold |
+| 5.16 | Load test (with the test add-on): near a group of enemies run `cet_kill_nearby.lua` (or kill a group with a grenade), then load a save; repeat for 15 minutes or more, also with several groups before a load | No crash. (1.2.1 under the same kind of test with its stress setting crashed within 5 minutes) |
+| 5.17 | Without the body-fix add-on and without Impact Kill Looting Fix: send an enemy flying into a wall so the impact kills it | Its body can have no loot or pick-up (the game bug, as in 1.2.0); thrown enemies that die otherwise are lootable |
+| 5.18 | With the body-fix add-on (`r6/scripts/BluntLeapBodyFix`), log on: the same wall kills | Bodies lootable and can be picked up; log lines "Lootable impact kills: NPC #... set to Dead" |
+| 5.19 | With Impact Kill Looting Fix instead: the same wall kills | Bodies lootable and can be picked up |
+| 5.20 | Charge after the change to per-weapon records: draw a bat, hold, switch weapons and back, change Charge time and the full-charge bonus in Mod Settings, turn the mod off and on | As before: full at the set time every time, the bar settles, the bonus follows the setting, nothing left on the weapon when off |
 
 ## 6. Saving
 
