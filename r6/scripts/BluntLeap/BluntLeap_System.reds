@@ -61,33 +61,27 @@ public class BluntLeapBodyCheckCallback extends DelayCallback {
   }
 }
 
-// A moment after an NPC died (after, in seconds): is its AI state Dead?
-// (BluntLeapSystem.EnsureDeadState)
-public class BluntLeapDeadStateCallback extends DelayCallback {
-  public let system: wref<BluntLeapSystem>;
-  public let npc: wref<NPCPuppet>;
-  public let after: Float;
+// Records kept on each NPC, never in a list on the system (1.2.2, D79). The
+// game runs scripts on several threads at once: NPCs dying or being hit at
+// the same moment run their handlers in parallel. A list two threads change
+// together can be damaged; in 1.2.1 the list of dead-state watchers, added
+// to by every death, was, and the game crashed when it freed that list on
+// the next load. Each NPC's watcher is now on the NPC too
+// (BluntLeap_DeadState.reds). A field of one NPC is only touched by that
+// NPC's own events.
 
-  public func Call() -> Void {
-    if IsDefined(this.system) {
-      this.system.EnsureDeadState(this.npc, this.after);
-    };
-  }
-}
-
-// Watches a dead NPC's AI high-level state (BluntLeapSystem.WatchDeadState).
-public class BluntLeapDeadStateWatcher extends IScriptable {
-  public let system: wref<BluntLeapSystem>;
-  public let npc: wref<NPCPuppet>;
-  public let board: wref<IBlackboard>;
-  public let handle: ref<CallbackHandle>;
-
-  protected cb func OnHighLevelChanged(value: Int32) -> Bool {
-    if IsDefined(this.system) {
-      this.system.OnDeadStateChanged(this, value);
-    };
-  }
-}
+// This mod threw the NPC.
+@addField(NPCPuppet)
+public let m_bluntLeapThrown: Bool;
+// Its ragdoll hit something hard after a throw, and when (sim time).
+@addField(NPCPuppet)
+public let m_bluntLeapImpacted: Bool;
+@addField(NPCPuppet)
+public let m_bluntLeapImpactAt: Float;
+// The stronger leap (its number plus one) that last threw it: one throw per
+// enemy per leap.
+@addField(NPCPuppet)
+public let m_bluntLeapThrowLeap: Int32;
 
 // Hooks for the optional test add-on (addons/TestTools in the repository,
 // not part of the release). The add-on registers a subclass of this with
@@ -176,17 +170,9 @@ public class BluntLeapSystem extends ScriptableSystem {
   private let m_gorillaFull: Bool;
   private let m_gorillaHold: Int32;
 
-  // NPCs this mod sent flying (newest last, at most 64), so their bodies can
-  // be made lootable again when they die (ClearThrownBody).
-  private let m_thrownIds: array<EntityID>;
-  // Thrown NPCs whose ragdoll hit something hard (a wall, the ground) and
-  // when (sim time), newest last, at most 16: a death right after one is a
-  // death from that impact (for the log).
-  private let m_impactIds: array<EntityID>;
-  private let m_impactTimes: array<Float>;
-
-  // Watchers of dead NPCs' AI state (newest last, at most 64).
-  private let m_deadWatchers: array<ref<BluntLeapDeadStateWatcher>>;
+  // (Which NPCs this mod threw, their ragdoll impacts and each dead NPC's
+  // state watcher are kept on each NPC: m_bluntLeapThrown and the fields
+  // after it, and BluntLeap_DeadState.reds. 1.2.2, D79.)
 
   // The test add-on's listener, if it is installed (BluntLeapTestListener).
   private let m_testListener: ref<BluntLeapTestListener>;
@@ -220,8 +206,9 @@ public class BluntLeapSystem extends ScriptableSystem {
   // the effector has seen.
   private let m_strongStart: Float;
   private let m_strongHits: Int32;
-  // The enemies this stronger leap has already sent flying: each goes once.
-  private let m_strongThrown: array<EntityID>;
+  // Counts stronger leaps; an enemy keeps the number of the leap that threw
+  // it (m_bluntLeapThrowLeap), so each goes once per leap.
+  private let m_strongLeapNumber: Int32;
 
   // What the perk texts were last set to, so the records are only touched
   // when a setting really changed (the perk screen may be open on a refresh).
@@ -251,14 +238,10 @@ public class BluntLeapSystem extends ScriptableSystem {
     this.ForgetCharges();
     this.m_reachMod = null;
     this.StopGorillaCharge();
-    ArrayClear(this.m_thrownIds);
     // m_settlePending is left as it is: the crosshair may have appeared and
     // requested a pool before this runs, and every new request sets it.
     this.m_holding = false;
     this.m_holdNumber = 0;
-    ArrayClear(this.m_deadWatchers);
-    ArrayClear(this.m_impactIds);
-    ArrayClear(this.m_impactTimes);
     this.m_barOutsideLogged = 0;
     this.Refresh();
     GameInstance.GetDelaySystem(this.GetGameInstance()).DelayCallback(callback, 1.5, false);
@@ -512,7 +495,7 @@ public class BluntLeapSystem extends ScriptableSystem {
     this.m_hitStopDone = false;
     this.m_strongStart = this.Now();
     this.m_strongHits = 0;
-    ArrayClear(this.m_strongThrown);
+    this.m_strongLeapNumber += 1;
     this.Log("Stronger leap started");
   }
 
@@ -526,11 +509,12 @@ public class BluntLeapSystem extends ScriptableSystem {
   // One throw per enemy per stronger leap. A swing that hits one enemy twice
   // pushed it twice (the 20 to 50 m flights); several enemies hit by one
   // swing still all fly. True the first time it is asked for an enemy.
-  public final func TakeThrow(id: EntityID) -> Bool {
-    if ArrayContains(this.m_strongThrown, id) {
+  public final func TakeThrow(npc: ref<NPCPuppet>) -> Bool {
+    let mark: Int32 = this.m_strongLeapNumber + 1;
+    if !IsDefined(npc) || npc.m_bluntLeapThrowLeap == mark {
       return false;
     };
-    ArrayPush(this.m_strongThrown, id);
+    npc.m_bluntLeapThrowLeap = mark;
     return true;
   }
 
@@ -1199,25 +1183,19 @@ public class BluntLeapSystem extends ScriptableSystem {
   // status effects, and no prompt. So for NPCs this mod threw, the game's
   // own check is run again 2.5 s after they go down and after they die.
 
-  public final func NoteThrown(id: EntityID) -> Void {
-    if ArrayContains(this.m_thrownIds, id) {
-      return;
-    };
-    if ArraySize(this.m_thrownIds) >= 64 {
-      ArrayErase(this.m_thrownIds, 0);
-    };
-    ArrayPush(this.m_thrownIds, id);
+  public final func NoteThrown(npc: ref<NPCPuppet>) -> Void {
+    npc.m_bluntLeapThrown = true;
   }
 
   // A thrown NPC is down (reason, for the log): take every stack of the
   // effect off (it can stack to 200; the removal takes effect a moment
-  // later), and look again in a second. The NPC stays in the list, so a
-  // ragdoll starting later is handled too.
+  // later), and look again in a second. The NPC stays marked as thrown, so
+  // a ragdoll starting later is handled too.
   public final func ClearThrownBody(npc: ref<NPCPuppet>, reason: String, opt died: Bool) -> Void {
     let effect: TweakDBID = t"BaseStatusEffect.NonInteractable";
     let had: Bool;
     let check: ref<BluntLeapBodyCheckCallback>;
-    if !IsDefined(npc) || !ArrayContains(this.m_thrownIds, npc.GetEntityID()) {
+    if !IsDefined(npc) || !npc.m_bluntLeapThrown {
       return;
     };
     had = StatusEffectSystem.ObjectHasStatusEffect(npc, effect);
@@ -1276,133 +1254,22 @@ public class BluntLeapSystem extends ScriptableSystem {
     };
   }
 
-  // Any NPC died (ScriptedPuppet.OnDied): its AI state is checked a second
-  // later (EnsureDeadState), and watched from then on: whenever the game
-  // changes it to anything but Dead or Unconscious, it is set back to Dead.
-  // Seen in game 2026-11-24: one second after the death the state was Dead
-  // or Unconscious, and later the stuck bodies had "Relaxed" (CET check of
-  // four of them), so the game changes it back afterwards.
-  public final func CheckDeadState(npc: ref<NPCPuppet>) -> Void {
-    this.ScheduleDeadState(npc, 1.0);
-    this.WatchDeadState(npc);
-  }
-
-  private final func WatchDeadState(npc: ref<NPCPuppet>) -> Void {
-    let board: ref<IBlackboard> = npc.GetPuppetStateBlackboard();
-    let watcher: ref<BluntLeapDeadStateWatcher>;
-    let oldest: ref<BluntLeapDeadStateWatcher>;
-    if !IsDefined(board) {
-      return;
-    };
-    if ArraySize(this.m_deadWatchers) >= 64 {
-      oldest = this.m_deadWatchers[0];
-      if IsDefined(oldest.board) && IsDefined(oldest.handle) {
-        oldest.board.UnregisterListenerInt(GetAllBlackboardDefs().PuppetState.HighLevel, oldest.handle);
-      };
-      ArrayErase(this.m_deadWatchers, 0);
-    };
-    watcher = new BluntLeapDeadStateWatcher();
-    watcher.system = this;
-    watcher.npc = npc;
-    watcher.board = board;
-    watcher.handle = board.RegisterListenerInt(GetAllBlackboardDefs().PuppetState.HighLevel, watcher, n"OnHighLevelChanged");
-    ArrayPush(this.m_deadWatchers, watcher);
-  }
-
-  // A watched dead NPC's AI state changed. Set back to Dead a moment later
-  // (not from inside the blackboard's own callback).
-  public final func OnDeadStateChanged(watcher: ref<BluntLeapDeadStateWatcher>, value: Int32) -> Void {
-    if value == EnumInt(gamedataNPCHighLevelState.Dead) || value == EnumInt(gamedataNPCHighLevelState.Unconscious) {
-      return;
-    };
-    if !IsDefined(watcher.npc) {
-      return;
-    };
-    this.ScheduleDeadState(watcher.npc, 0.05);
-  }
-
-  private final func ScheduleDeadState(npc: wref<NPCPuppet>, after: Float) -> Void {
-    let callback: ref<BluntLeapDeadStateCallback> = new BluntLeapDeadStateCallback();
-    callback.system = this;
-    callback.npc = npc;
-    callback.after = after;
-    GameInstance.GetDelaySystem(npc.GetGame()).DelayCallback(callback, after, false);
-  }
-
-  // The body interactions of an NPC (loot, pick up / carry; also the
-  // takedown layers) have a condition, NPCIncapacitatedPrereq, in two of the
-  // game's interaction files (its only uses: no other file of the base game
-  // or Phantom Liberty, no TweakDB entry and no script names it; scanned
-  // 2026-11-24). It holds if the NPC's AI high-level state (the PuppetState
-  // blackboard) is Unconscious or Dead, or the NPC is Defeated or hacked by
-  // a nanowire. An NPC killed by a ragdoll impact (a wall or a fall after a
-  // throw, a car: a known game bug) can be left without its AI state
-  // being Dead, and its body then offers no interaction at all, no loot
-  // and no pick-up, although it is dead with loot inside (seen on every
-  // such body in the wall-kill test, 2026-11-24). So after any NPC dies (a
-  // second later, and whenever the game changes the state afterwards), if
-  // its state is neither Dead nor Unconscious, it is set to Dead on that
-  // blackboard, where the condition reads it. Ordinary deaths stay Dead and
-  // are not touched. For all NPCs, as the game bug is not limited to the
-  // ones this mod throws. For thrown NPCs the 1 s check logs the state.
-  //
-  // (The Nexus mod "Impact Kill Looting Fix" fixes the same bug by changing
-  // that condition to PuppetIncapacitatedPrereq in the two files. Wrapping
-  // NPCIncapacitatedPrereq.IsFulfilled was tried first: it overrides a
-  // native function and keeps its native name, so redscript cannot wrap or
-  // replace it.)
-  public final func EnsureDeadState(npc: wref<NPCPuppet>, after: Float) -> Void {
-    let state: gamedataNPCHighLevelState;
-    let board: ref<IBlackboard>;
-    let name: String;
-    let thrown: Bool;
-    if !IsDefined(npc) || !npc.IsDead() {
-      return;
-    };
-    state = npc.GetHighLevelStateFromBlackboard();
-    name = EnumValueToString("gamedataNPCHighLevelState", Cast<Int64>(EnumInt(state)));
-    thrown = this.IsThrownNpc(npc.GetEntityID());
-    if Equals(state, gamedataNPCHighLevelState.Dead) || Equals(state, gamedataNPCHighLevelState.Unconscious) {
-      if thrown && after >= 1.0 {
-        this.Log("Thrown NPC #" + BluntLeapSystem.ShortId(npc.GetEntityID()) + " " + FloatToStringPrec(after, 0) + " s after its death: AI state " + name);
-      };
-      return;
-    };
-    board = npc.GetPuppetStateBlackboard();
-    if !IsDefined(board) {
-      return;
-    };
-    board.SetInt(GetAllBlackboardDefs().PuppetState.HighLevel, EnumInt(gamedataNPCHighLevelState.Dead));
-    this.Log("NPC #" + BluntLeapSystem.ShortId(npc.GetEntityID()) + (thrown ? " (thrown)" : "") + (after >= 1.0 ? " " + FloatToStringPrec(after, 0) + " s after its death" : " (dead, the game changed its state)") + ": AI state " + name + ", set to Dead, so its body can be looted and picked up");
-  }
-
-  public final func IsThrownNpc(id: EntityID) -> Bool {
-    return ArrayContains(this.m_thrownIds, id);
+  public final func IsThrownNpc(npc: wref<NPCPuppet>) -> Bool {
+    return IsDefined(npc) && npc.m_bluntLeapThrown;
   }
 
   // A thrown NPC's ragdoll hit something hard (NPCPuppet.OnStartRagdollDamageEvent).
-  public final func NoteRagdollImpact(id: EntityID) -> Void {
-    let i: Int32;
-    if !ArrayContains(this.m_thrownIds, id) {
+  public final func NoteRagdollImpact(npc: ref<NPCPuppet>) -> Void {
+    if !IsDefined(npc) || !npc.m_bluntLeapThrown {
       return;
     };
-    i = ArrayFindFirst(this.m_impactIds, id);
-    if i >= 0 {
-      this.m_impactTimes[i] = this.Now();
-      return;
-    };
-    if ArraySize(this.m_impactIds) >= 16 {
-      ArrayErase(this.m_impactIds, 0);
-      ArrayErase(this.m_impactTimes, 0);
-    };
-    ArrayPush(this.m_impactIds, id);
-    ArrayPush(this.m_impactTimes, this.Now());
+    npc.m_bluntLeapImpactAt = this.Now();
+    npc.m_bluntLeapImpacted = true;
   }
 
   // True if the NPC's ragdoll hit something hard in the last second.
-  public final func DiedByImpact(id: EntityID) -> Bool {
-    let i: Int32 = ArrayFindFirst(this.m_impactIds, id);
-    return i >= 0 && this.Now() - this.m_impactTimes[i] <= 1.0;
+  public final func DiedByImpact(npc: wref<NPCPuppet>) -> Bool {
+    return IsDefined(npc) && npc.m_bluntLeapImpacted && this.Now() - npc.m_bluntLeapImpactAt <= 1.0;
   }
 
   // ------------------------------------------- hooks for the test add-on

@@ -22,6 +22,9 @@ The full design is in [SPEC.md](SPEC.md). The game facts behind it are in [RESEA
 
 ## Changes
 
+**1.2.2** (2026-11-30)
+- Fixed: a crash while loading a save (1.2.1). Enemies dying at the same moment could damage a list inside the mod, and the game crashed when it cleaned that list up on the next load. The mod no longer keeps such lists: what it remembers about an enemy is kept on that enemy. Bodies of enemies killed by hitting a wall stay lootable, as in 1.2.1.
+
 **1.2.1** (2026-11-24)
 - Fixed: enemies sent flying who died before getting up left bodies whose loot could not be picked up (no loot prompt). This includes enemies knocked out by the same hit that sends them flying, and enemies killed by hitting a wall or the ground after being thrown. The game can leave a body killed by an impact (also a car) with no loot and no pick-up, because it sets the body's AI state back from Dead to Relaxed a moment after the death; the mod watches each dead NPC's AI state and keeps it Dead, for every NPC.
 - Sending flying is more consistent: an enemy is pushed at most once per leap (a swing that hit it twice could throw it 20 to 50 m), and enemies the game says cannot be knocked down (drones, mechs, Berserk) are no longer given a tiny push; they are left to the game.

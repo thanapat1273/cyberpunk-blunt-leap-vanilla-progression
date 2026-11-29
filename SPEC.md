@@ -451,6 +451,11 @@ Found from the log (207 Thunder Breaker leaps at force 20%) and the game's data 
 - **Fix:** the decay matches the game's own weapon charge (`BaseStatPools.WeaponChargeDecay`): off, no start delay, 300 per second, no delay on change. No script used the decay.
 - **Confirmed in game (2026-11-24):** the user says the first charge fills at once. Log: hold #1 after a load grew at 0 s and was full at 0.99 s, like holds #2 and #3. The bar was hidden for 0.51 s after the load, then shown empty.
 
+### 1.2.2: crash on loading a save (2026-11-30)
+
+- 1.2.1 kept one dead-state watcher per NPC death in a single `array<ref<>>` on `BluntLeapSystem`, pushed from `ScriptedPuppet.OnDied`, which the game runs on several threads at once. NPCs dying at the same moment could damage the list, and the game crashed when it freed the list on the next save load (a player's two reports; reproduced on branch `repro-load-crash`).
+- 1.2.2 keeps nothing per NPC in a list on the system: each dead NPC's watcher is a field on the NPC (`BluntLeap_DeadState.reds`), and so are "thrown by this mod", the last ragdoll impact and the stronger leap that threw it (`@addField(NPCPuppet)`). The charge records are unchanged from 1.2.1 (only V's own actions change them). The full account, and 1.2.3, are on the development branch `step-1-blunt-leap` (SPEC, D79 to D83).
+
 ### Not built
 
 - **Screen-edge pulse at full charge** (default Off in §5): no suitable game effect picked yet.
