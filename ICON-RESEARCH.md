@@ -75,7 +75,7 @@ Not suitable as a base: Fly Swatter (already a bat with a spark, two slots away)
 - **File:** `art/stronger-leap-icon.png`, 125 x 116, the game's format (R=G=B=A), built by `tools/make_icon.py` like the Blunt leap icon.
 - **Into the game:** the development session adds it as a second part of `bluntleap\gui\icons\blunt_leap_icons.inkatlas` (`tools/pack_icons.sh`) and points `NewPerks.BluntLeap_Stronger.perkIcon` at it. The texture is padded to a width divisible by 4.
 - **Until then** the Stronger leap perk shows the Mad Dash icon (`UIIcon.Reflexes_Central_Perk_2_3`) as a placeholder.
-- **Blunt leap's icon** is already in the build this way (commit 525b28e, part `blunt_leap`).
+- **Blunt leap's icon** is already in the build this way (commit c71e404, part `blunt_leap`).
 - **Design notes numbering:** continue from Message 12 / D28.
 
 ## One test made
