@@ -93,6 +93,9 @@ With Stronger Leap owned, or "Always charged" on, draw the weapon again first.
 | 5.17 | Send an enemy flying into a wall so the impact kills it (the test add-on's wall-kill mode helps), log on | Its body can be looted and picked up; after 1 to 2.5 s the log may say "NPC #... (thrown) (dead, the game changed its state): AI state Relaxed, set to Dead" |
 | 5.18 | The same with the Nexus mod Impact Kill Looting Fix installed too | Bodies lootable; no error |
 | 5.20 | Charge after the change to per-weapon records: draw a bat, hold, switch weapons and back, change Charge time and the full-charge bonus in Mod Settings, turn the mod off and on | As before: full at the set time every time, the bar settles, the bonus follows the setting, nothing left on the weapon when off |
+| 5.21 | Write a log on; load saves several times (from the menu and in game) | Each load logs "Save loaded (player attached): perks read Battering Ram 1, Thunder Breaker 1, Dash 2; leap=true stronger=true" (or what it really read) and, 1.5 s later, "Refund check ...: perks read ..." followed by "Applied". Note any load whose first line says "no perk data yet", "no player yet" or 0 |
+| 5.22 | After a load whose lines read no perks (or no line at all): draw a blunt weapon, or hold a strong attack | Log "Perks read again (weapon drawn) ... switched on: leap=true stronger=true" then "Applied"; the bar shows, the charge fills, the leap and Thunder Breaker work. Holding first: that same hold charges |
+| 5.23 | Perks not bought (or the mod off, or Always leap): draw blunt weapons and hold strong attacks many times; then sell Battering Ram | Nothing is switched on, no "Perks read again" lines; selling still takes the leap away at once. No stutter on draws |
 
 ## 6. Saving
 

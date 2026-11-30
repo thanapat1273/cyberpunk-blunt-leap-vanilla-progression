@@ -18,6 +18,20 @@ public class BluntLeapValidateCallback extends DelayCallback {
   }
 }
 
+// Applies the perks a moment after a recheck found that V owns more of them
+// than the mod had (RecheckOwnership). Through a callback, as after a load,
+// so the packages and records are not changed from inside the crosshair or
+// the weapon's state.
+public class BluntLeapRefreshCallback extends DelayCallback {
+  public let system: wref<BluntLeapSystem>;
+
+  public func Call() -> Void {
+    if IsDefined(this.system) {
+      this.system.FinishRecheck();
+    };
+  }
+}
+
 // Gorilla Arms: tells the system their timed charge is full (if it is still
 // the same hold).
 public class BluntLeapGorillaChargeCallback extends DelayCallback {
@@ -160,6 +174,8 @@ public class BluntLeapSystem extends ScriptableSystem {
   // What the player has right now.
   private let m_hasLeap: Bool;
   private let m_hasStronger: Bool;
+  // A recheck switched the perks on and their packages follow a moment later.
+  private let m_recheckPending: Bool;
 
   // (What we added to each weapon is kept on the weapon object itself: the
   // m_bluntLeapCharge... fields, D79.)
@@ -254,6 +270,9 @@ public class BluntLeapSystem extends ScriptableSystem {
     this.m_holdNumber = 0;
     this.m_barOutsideLogged = 0;
     this.Refresh();
+    if this.Settings().debugLog {
+      this.Log("Save loaded (player attached): perks read " + this.OwnershipText() + "; leap=" + ToString(this.m_hasLeap) + " stronger=" + ToString(this.m_hasStronger));
+    };
     GameInstance.GetDelaySystem(this.GetGameInstance()).DelayCallback(callback, 1.5, false);
   }
 
@@ -339,29 +358,103 @@ public class BluntLeapSystem extends ScriptableSystem {
   }
 
   private final func UpdateOwnership() -> Void {
-    let player: ref<PlayerPuppet> = GetPlayer(this.GetGameInstance());
+    let level: Int32 = this.OwnedLevel();
+    this.m_hasLeap = level >= 1;
+    this.m_hasStronger = level >= 2;
+  }
+
+  // What V has now: 0 nothing, 1 the leap, 2 the leap and the stronger leap.
+  // Reads only; UpdateOwnership and RecheckOwnership act on it.
+  private final func OwnedLevel() -> Int32 {
+    let player: ref<PlayerPuppet>;
     let data: ref<PlayerDevelopmentData>;
     let rule: BluntLeapUnlockRule = this.Rule();
     if !this.Settings().enabled {
-      this.m_hasLeap = false;
-      this.m_hasStronger = false;
-      return;
+      return 0;
     };
     if Equals(rule, BluntLeapUnlockRule.AlwaysLeap) {
-      this.m_hasLeap = true;
-      this.m_hasStronger = false;
-      return;
+      return 1;
     };
     if Equals(rule, BluntLeapUnlockRule.AlwaysBoth) || !BluntLeapSystem.PerksAvailable() {
       // Without Perk Addition Framework there are no perks to buy, so the
       // mod falls back to giving both.
-      this.m_hasLeap = true;
-      this.m_hasStronger = true;
-      return;
+      return 2;
+    };
+    player = GetPlayer(this.GetGameInstance());
+    if !IsDefined(player) {
+      return 0;
     };
     data = PlayerDevelopmentSystem.GetData(player);
-    this.m_hasLeap = IsDefined(data) && data.IsNewPerkBought(BluntLeapSystem.LeapPerk()) > 0;
-    this.m_hasStronger = this.m_hasLeap && data.IsNewPerkBought(BluntLeapSystem.StrongerPerk()) > 0;
+    if !IsDefined(data) || data.IsNewPerkBought(BluntLeapSystem.LeapPerk()) <= 0 {
+      return 0;
+    };
+    if data.IsNewPerkBought(BluntLeapSystem.StrongerPerk()) <= 0 {
+      return 1;
+    };
+    return 2;
+  }
+
+  // For the log: what a read of the perks sees now.
+  private final func OwnershipText() -> String {
+    let player: ref<PlayerPuppet> = GetPlayer(this.GetGameInstance());
+    let data: ref<PlayerDevelopmentData>;
+    if !IsDefined(player) {
+      return "no player yet";
+    };
+    if !BluntLeapSystem.PerksAvailable() {
+      return "no perks (Perk Addition Framework missing)";
+    };
+    data = PlayerDevelopmentSystem.GetData(player);
+    if !IsDefined(data) {
+      return "no perk data yet";
+    };
+    return "Battering Ram " + IntToString(data.IsNewPerkBought(BluntLeapSystem.LeapPerk())) + ", Thunder Breaker " + IntToString(data.IsNewPerkBought(BluntLeapSystem.StrongerPerk())) + ", Dash " + IntToString(data.IsNewPerkBought(gamedataNewPerkType.Reflexes_Central_Milestone_2));
+  }
+
+  // The perks are read when a save loads and again 1.5 s later (OnPlayerAttach,
+  // Validate). On some loads both reads found none although V owned them (seen
+  // 2026-11-30: three loads in one game; a CET check then read both perks as
+  // bought while the mod had them off), and nothing read them again: no
+  // charge and no leap until the next load or settings change (D85). So when
+  // a blunt weapon or Gorilla Arms is drawn, or a strong attack is held, while
+  // the mod has less than both perks, they are read once more. A read that
+  // finds more switches them on at once (so this hold charges) and the
+  // packages follow a moment later. A read that finds less is never acted on
+  // here: a read too early was the problem, and selling or resetting a perk
+  // already refreshes (BluntLeap_Perks.reds). This never refunds anything.
+  // With both perks (the usual case) it costs one check of a flag.
+  public final func RecheckOwnership(weapon: wref<WeaponObject>, when: String) -> Void {
+    let level: Int32;
+    let had: String;
+    let callback: ref<BluntLeapRefreshCallback>;
+    if this.m_hasStronger || !IsDefined(weapon) {
+      return;
+    };
+    if !WeaponObject.IsBlunt(weapon.GetItemID()) && NotEquals(WeaponObject.GetWeaponType(weapon.GetItemID()), gamedataItemType.Cyb_StrongArms) {
+      return;
+    };
+    level = this.OwnedLevel();
+    if level <= (this.m_hasLeap ? 1 : 0) {
+      return;
+    };
+    had = this.m_hasLeap ? "only the leap" : "nothing";
+    this.m_hasLeap = true;
+    this.m_hasStronger = level >= 2;
+    if this.Settings().debugLog {
+      this.Log("Perks read again (" + when + "): " + this.OwnershipText() + "; the mod had " + had + " since the load; switched on: leap=true stronger=" + ToString(this.m_hasStronger));
+    };
+    if !this.m_recheckPending {
+      this.m_recheckPending = true;
+      callback = new BluntLeapRefreshCallback();
+      callback.system = this;
+      GameInstance.GetDelaySystem(this.GetGameInstance()).DelayCallback(callback, 0.1, false);
+    };
+  }
+
+  // The packages and texts for what the recheck found (BluntLeapRefreshCallback).
+  public final func FinishRecheck() -> Void {
+    this.m_recheckPending = false;
+    this.Refresh();
   }
 
   // A perk was bought, sold or reset.
@@ -375,6 +468,9 @@ public class BluntLeapSystem extends ScriptableSystem {
     let player: ref<PlayerPuppet> = GetPlayer(this.GetGameInstance());
     let data: ref<PlayerDevelopmentData>;
     let refundAll: Bool;
+    if this.Settings().debugLog {
+      this.Log("Refund check (1.5 s after a load, or Dash sold): perks read " + this.OwnershipText());
+    };
     if !IsDefined(player) || !BluntLeapSystem.PerksAvailable() {
       return;
     };

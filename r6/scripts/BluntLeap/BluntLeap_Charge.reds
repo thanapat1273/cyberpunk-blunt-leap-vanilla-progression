@@ -39,6 +39,8 @@ protected cb func OnPreIntro() -> Bool {
   if IsDefined(weapon) {
     system = BluntLeapSystem.Get(weapon.GetGame());
     if IsDefined(system) {
+      // Perks missed by the reads at the last load (D85).
+      system.RecheckOwnership(weapon, "weapon drawn");
       ourType = BluntLeapSystem.IsOurChargeType(weapon);
       system.NoteCrosshair(this);
       ours = system.PrepareCharge(weapon);
@@ -163,8 +165,13 @@ public func OnEnter(stateContext: ref<StateContext>, scriptInterface: ref<StateG
   let system: ref<BluntLeapSystem>;
   if IsDefined(weapon) {
     system = BluntLeapSystem.Get(weapon.GetGame());
-    if IsDefined(system) && system.PrepareCharge(weapon) {
-      system.ClearCharge(weapon);
+    if IsDefined(system) {
+      // Perks missed by the reads at the last load (D85), before the charge
+      // and the Gorilla Arms timer ask for them.
+      system.RecheckOwnership(weapon, "strong attack held");
+      if system.PrepareCharge(weapon) {
+        system.ClearCharge(weapon);
+      };
     };
   };
   wrappedMethod(stateContext, scriptInterface);

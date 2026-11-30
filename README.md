@@ -22,6 +22,9 @@ The full design is in [SPEC.md](SPEC.md). The game facts behind it are in [RESEA
 
 ## Changes
 
+**Next** (not released yet)
+- Fixed: after some save loads the mod could miss that you own Battering Ram and Thunder Breaker, so there was no charge, no charge bar and no blunt leap until the next load or a settings change. This was in every version so far. The perks are now checked again when you draw a blunt weapon or Gorilla Arms or hold a strong attack, and switched on at once if you own them.
+
 **1.2.3** (2026-11-30)
 - Fixed: a blunt weapon's charge time could grow during play (a bat set to 1 s took 2 s or more, and its tooltip said "2 sec Charge Time"). This was in every version so far. The charge time is now set to your setting instead of being added again, and a weapon that already grew is fixed the next time you draw it or hold a strong attack.
 - Mod Settings has a new, clearer layout: General, then Features (all the on/off switches), then a group each for the leap, the charge, Thunder Breaker, sending flying and the EMP, then per-weapon fine tuning and troubleshooting. Options that only matter while a switch is on are hidden while it is off. "Always charged" is now called "Leap only when fully charged". Saved values carry over.
