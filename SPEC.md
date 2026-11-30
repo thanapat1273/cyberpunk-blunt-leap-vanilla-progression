@@ -488,7 +488,7 @@ Found from the log (207 Thunder Breaker leaps at force 20%) and the game's data 
   - Wrappers: no new wrapped method; two calls inside wrappers the mod already had. No new saved data (no persistent field).
   - Compiled clean with every installed script mod (28 folders in r6/scripts, 8 plugin script folders including BlurBegone, LizziesBDs, ReFRACT; only the old warning from backgroundScanner).
 - **Performance:** nothing per frame. It runs only when a melee weapon's crosshair appears and when a strong attack starts to be held. With both perks (or Always both) it is one check of a flag. With fewer (perks not bought, Always leap, mod off) it reads the settings and, under a perk rule, one perk data lookup, two TweakDB record lookups and two or three `IsNewPerkBought` calls: microseconds, a few times a minute at most. The Refresh it schedules happens at most once per missed load.
-- Installed in the user's game 2026-11-30 19:19 (dev 08e7dd5). Not yet tested in game.
+- Installed in the user's game 2026-11-30 19:19 (dev ba363b0). Not yet tested in game.
 
 ### Not built
 
